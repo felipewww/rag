@@ -1,0 +1,26 @@
+{
+  "name": "processor",
+  "version": "1.0.0",
+  "main": "src/app.ts",
+  "scripts": {
+    "dev": "tsc -w --preserveWatchOutput & nodemon dist/app.js"
+  },
+  "author": "",
+  "license": "ISC",
+  "description": "",
+  "_moduleAliases": {
+    "@": "./dist/"
+  },
+  "dependencies": {
+    "dotenv": "^17.2.3",
+    "module-alias": "^2.2.3",
+    "reflect-metadata": "^0.2.2"
+  },
+  "devDependencies": {
+    "@types/dotenv": "^6.1.1",
+    "@types/module-alias": "^2.0.4",
+    "@types/node": "^22.10.7",
+    "nodemon": "^3.1.11",
+    "typescript": "^5.9.3"
+  }
+}
