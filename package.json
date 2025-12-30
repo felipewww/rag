@@ -4,7 +4,9 @@
   "main": "src/app.ts",
   "scripts": {
     "dev": "tsc -w --preserveWatchOutput & nodemon dist/app.js",
-    "run": "tsc && node dist/app.js"
+    "run": "tsc && node dist/app.js",
+    "make": "tsc && node dist/application/make-db.js",
+    "q": "tsc && node dist/application/question.js"
   },
   "author": "",
   "license": "ISC",
