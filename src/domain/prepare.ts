@@ -25,7 +25,7 @@ interface DocumentRAG {
     metadata: {
         source: string;
         question: string;
-        keywords: string[]; // Aqui entram os MESHES
+        keywords: string; // Aqui entram os MESHES
         final_decision?: string;
     }
 }
@@ -72,12 +72,16 @@ export const prepare = () => {
                     // question: entry.QUESTION
                     source: id,
                     question: entry.QUESTION,
-                    keywords: entry.MESHES || [], // Salva os Meshes aqui
+                    keywords: (entry.MESHES || []).join(", "), // Vetores preferem strings simples em metadados as vezes
                     final_decision: entry.final_decision
                 }
             };
 
             documentos.push(doc);
+
+            // if (documentos.length === 10) {
+            //     break;
+            // }
         }
 
         // --- VERIFICAÇÃO ---
@@ -85,8 +89,10 @@ export const prepare = () => {
         console.log('-'.repeat(40));
         console.log('Exemplo do primeiro item formatado:');
         console.log(JSON.stringify(documentos[0], null, 2));
-        console.log(JSON.stringify(documentos[1], null, 2));
-        console.log(JSON.stringify(documentos[2], null, 2));
+        // console.log(JSON.stringify(documentos[1], null, 2));
+        // console.log(JSON.stringify(documentos[2], null, 2));
+
+        return documentos
 
     } catch (error) {
         console.error('Erro ao processar:', error);

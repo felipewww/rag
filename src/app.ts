@@ -1,6 +1,15 @@
 import './config'
 import {prepare} from "@/domain/prepare";
+import {embed} from "@/domain/embed";
 
-console.log('hello world!');
+// console.log('hello world!'.green.bold);
 
-prepare();
+// prepare();
+embed()
+    .then(result => {
+
+    })
+    .catch(err => {
+        console.error('error!'.red.bold);
+        console.error(err);
+    })
