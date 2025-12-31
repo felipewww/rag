@@ -3,7 +3,9 @@
 Este projeto consiste em utilizar o LLM Ollama 3 integrado com QDRANT via Langchain
 para criar um chatbot baseado em documentos de análises clínicas
 
-### Instalando o projeto
+## Instalando o projeto
+
+### Lembre-se de copiar o arquivo .env.example para .env
 
 Instalar a aplicação (Node 22+)
 ```

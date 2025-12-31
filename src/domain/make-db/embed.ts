@@ -1,81 +1,52 @@
 import { prepare } from "@/domain/make-db/prepare";
-import { OllamaEmbeddings } from "@langchain/ollama";
-import { QdrantVectorStore } from "@langchain/qdrant";
-import { QdrantClient } from "@qdrant/js-client-rest"; // Cliente oficial para criar a collection
 import { Document } from "@langchain/core/documents";
+import {QdrantConnection} from "@/data/qdrant-connection";
+import {LogLoading} from "@/utils/log-loading";
 
-export async function embed() {
-    const COLLECTION_NAME = "meus_documentos_medicos";
-    const QDRANT_URL = "http://localhost:6333";
+export class Embed {
+    private qdrantConnection: QdrantConnection;
+    private loader = new LogLoading()
 
-    // 1. Configuração Inicial
-    console.log("1. Conectando ao Qdrant e preparando Collection...");
-    const client = new QdrantClient({ url: QDRANT_URL });
+    async execute() {
+        this.loader.show();
+        await this.init();
 
-    // Verifica se a coleção existe. Se não, CRIA MANUALMENTE com o tamanho certo (768 para Nomic)
-    const collections = await client.getCollections();
-    const collectionExists = collections.collections.some((c) => c.name === COLLECTION_NAME);
+        this.loader.stepText = 'Carregando dados do JSON...'
+        const docs = prepare();
+        this.loader.stepText = `${docs.length} documentos encontrados.`
 
-    if (!collectionExists) {
-        console.log(`   -> Criando coleção '${COLLECTION_NAME}'...`);
-        await client.createCollection(COLLECTION_NAME, {
-            vectors: {
-                size: 768, // IMPORTANTE: nomic-embed-text gera vetores de tamanho 768
-                distance: 'Cosine',
-            },
-        });
-    } else {
-        console.log(`   -> Coleção '${COLLECTION_NAME}' já existe. Usando ela.`);
-    }
+        const chunkSize = 100;
+        const pages = Math.ceil(docs.length / chunkSize);
+        let offset = 0;
+        let page = 1;
 
-    // 2. Inicializa o VectorStore (já conectado)
-    const embeddings = new OllamaEmbeddings({
-        model: "nomic-embed-text",
-        baseUrl: "http://localhost:11434",
-    });
+        while (page <= pages) {
+            const currentSliceEnd = Math.min(chunkSize * page, docs.length);
 
-    const vectorStore = await QdrantVectorStore.fromExistingCollection(embeddings, {
-        url: QDRANT_URL,
-        collectionName: COLLECTION_NAME,
-    });
-
-    // 3. Preparação dos Dados
-    console.log("2. Carregando dados do JSON...");
-    const docs = prepare();
-    console.log(`   -> ${docs.length} documentos encontrados.`);
-
-    const chunkSize = 100;
-    const pages = Math.ceil(docs.length / chunkSize);
-    let offset = 0;
-    let page = 1;
-
-    // 4. Loop de Ingestão
-    console.log("3. Iniciando ingestão em lote...");
-
-    while (page <= pages) {
-        const currentSliceEnd = Math.min(chunkSize * page, docs.length);
-
-        // --- A CORREÇÃO ESTÁ AQUI ---
-        // Pegamos o slice e RECRIAMOS os documentos sem passar o 'id'
-        const rawBatch = docs.slice(offset, currentSliceEnd);
-
-        const batchParaQdrant = rawBatch.map(doc => {
-            return new Document({
-                pageContent: doc.pageContent,
-                metadata: doc.metadata
-                // NÃO passamos 'id'. O Qdrant vai gerar um UUID automático válido.
-                // Seu ID original ("1279494") continua salvo em 'metadata.source'.
+            // Recriar doc sem o "ID". Deixar o ID para o Qdrant
+            const rawBatch = docs.slice(offset, currentSliceEnd);
+            const batchParaQdrant = rawBatch.map(doc => {
+                return new Document({
+                    pageContent: doc.pageContent,
+                    metadata: doc.metadata
+                });
             });
-        });
 
-        console.log(`   -> Processando Página ${page}/${pages} (Docs ${offset} até ${currentSliceEnd})...`);
+            this.loader.stepText = `Processando Página ${page}/${pages} (Docs ${offset} até ${currentSliceEnd})...`
 
-        // Enviamos o lote limpo
-        await vectorStore.addDocuments(batchParaQdrant);
+            await this.qdrantConnection.vectorStore.addDocuments(batchParaQdrant);
 
-        offset = currentSliceEnd;
-        page++;
+            offset = currentSliceEnd;
+            page++;
+        }
+
+        this.loader.end();
+        console.log("Sucesso! Todos os documentos foram indexados.".green.bold);
     }
 
-    console.log("Sucesso! Todos os documentos foram indexados.");
+    private async init() {
+        this.qdrantConnection = new QdrantConnection()
+        await this.qdrantConnection.init()
+        await this.qdrantConnection.createCollection();
+    }
 }
