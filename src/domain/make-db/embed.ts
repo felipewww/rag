@@ -1,64 +1,81 @@
-import {prepare} from "@/domain/make-db/prepare";
-import {OllamaEmbeddings} from "@langchain/ollama";
-import {HNSWLib} from "@langchain/community/vectorstores/hnswlib";
+import { prepare } from "@/domain/make-db/prepare";
+import { OllamaEmbeddings } from "@langchain/ollama";
+import { QdrantVectorStore } from "@langchain/qdrant";
+import { QdrantClient } from "@qdrant/js-client-rest"; // Cliente oficial para criar a collection
+import { Document } from "@langchain/core/documents";
 
 export async function embed() {
-    let vectorStore: HNSWLib;
+    const COLLECTION_NAME = "meus_documentos_medicos";
+    const QDRANT_URL = "http://localhost:6333";
 
-    console.log("1. Carregando e preparando dados...");
-    const docs = prepare();
-    console.log(`   -> ${docs.length} documentos preparados.`);
+    // 1. Configuração Inicial
+    console.log("1. Conectando ao Qdrant e preparando Collection...");
+    const client = new QdrantClient({ url: QDRANT_URL });
 
-    const chunkSize = 100;
+    // Verifica se a coleção existe. Se não, CRIA MANUALMENTE com o tamanho certo (768 para Nomic)
+    const collections = await client.getCollections();
+    const collectionExists = collections.collections.some((c) => c.name === COLLECTION_NAME);
 
-    const pages = docs.length / chunkSize;
+    if (!collectionExists) {
+        console.log(`   -> Criando coleção '${COLLECTION_NAME}'...`);
+        await client.createCollection(COLLECTION_NAME, {
+            vectors: {
+                size: 768, // IMPORTANTE: nomic-embed-text gera vetores de tamanho 768
+                distance: 'Cosine',
+            },
+        });
+    } else {
+        console.log(`   -> Coleção '${COLLECTION_NAME}' já existe. Usando ela.`);
+    }
 
-    console.log(`2. Inicializando modelo de Embeddings (Ollama) - ${pages} páginas`);
-    // Esse é o cara que transforma texto em numeros
+    // 2. Inicializa o VectorStore (já conectado)
     const embeddings = new OllamaEmbeddings({
-        model: "nomic-embed-text", // O modelo que baixamos
-        baseUrl: "http://localhost:11434", // Porta padrão do Ollama
+        model: "nomic-embed-text",
+        baseUrl: "http://localhost:11434",
     });
 
-    const VECTOR_DB_PATH = 'data/vectors-db'
+    const vectorStore = await QdrantVectorStore.fromExistingCollection(embeddings, {
+        url: QDRANT_URL,
+        collectionName: COLLECTION_NAME,
+    });
 
+    // 3. Preparação dos Dados
+    console.log("2. Carregando dados do JSON...");
+    const docs = prepare();
+    console.log(`   -> ${docs.length} documentos encontrados.`);
+
+    const chunkSize = 100;
+    const pages = Math.ceil(docs.length / chunkSize);
     let offset = 0;
     let page = 1;
-    while (page < pages) {
-        let limit = chunkSize * page;
 
-        console.log("3. Criando Vetores e Salvando no Disco...");
-        // console.log("   (Isso pode demorar um pouco dependendo da sua máquina)...");
+    // 4. Loop de Ingestão
+    console.log("3. Iniciando ingestão em lote...");
 
-        const selectedDocs = docs.slice(
-            offset,
-            limit,
-        );
+    while (page <= pages) {
+        const currentSliceEnd = Math.min(chunkSize * page, docs.length);
 
-        offset = limit + 1
+        // --- A CORREÇÃO ESTÁ AQUI ---
+        // Pegamos o slice e RECRIAMOS os documentos sem passar o 'id'
+        const rawBatch = docs.slice(offset, currentSliceEnd);
 
-        // Cria o banco HNSWLib em memória a partir dos documentos
-        // const vectorStore = await HNSWLib.fromDocuments(selectedDocs, embeddings);
-        if (!vectorStore) {
-            // CASO 1: Primeira iteração -> CRIA do zero
-            console.log("   [Novo] Criando banco inicial...");
-            vectorStore = await HNSWLib.fromDocuments(selectedDocs, embeddings);
-        } else {
-            // CASO 2: Iterações seguintes -> CARREGA o existente e ADICIONA
-            console.log("   [Append] Carregando banco existente e adicionando novos...");
+        const batchParaQdrant = rawBatch.map(doc => {
+            return new Document({
+                pageContent: doc.pageContent,
+                metadata: doc.metadata
+                // NÃO passamos 'id'. O Qdrant vai gerar um UUID automático válido.
+                // Seu ID original ("1279494") continua salvo em 'metadata.source'.
+            });
+        });
 
-            // Carrega o que já foi salvo no disco
-            // vectorStore = await HNSWLib.load(VECTOR_DB_PATH, embeddings);
+        console.log(`   -> Processando Página ${page}/${pages} (Docs ${offset} até ${currentSliceEnd})...`);
 
-            // Adiciona o novo lote
-            await vectorStore.addDocuments(selectedDocs);
-        }
+        // Enviamos o lote limpo
+        await vectorStore.addDocuments(batchParaQdrant);
 
-        // Salva numa pasta local chamada 'vetores_db'
-        // const directory = path.join(__dirname, "vetores_db");
-        await vectorStore.save(VECTOR_DB_PATH);
-
-        console.log(`4. Sucesso! Pagina ${page} salva no vector db`);
+        offset = currentSliceEnd;
         page++;
     }
+
+    console.log("Sucesso! Todos os documentos foram indexados.");
 }

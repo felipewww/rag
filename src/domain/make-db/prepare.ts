@@ -25,7 +25,7 @@ interface DocumentRAG {
     metadata: {
         source: string;
         question: string;
-        keywords: string; // Aqui entram os MESHES
+        keywords: string[]; // Aqui entram os MESHES
         final_decision?: string;
     }
 }
@@ -72,7 +72,8 @@ export const prepare = () => {
                     // question: entry.QUESTION
                     source: id,
                     question: entry.QUESTION,
-                    keywords: (entry.MESHES || []).join(", "), // Vetores preferem strings simples em metadados as vezes
+                    // keywords: (entry.MESHES || []).join(", "), // Vetores preferem strings simples em metadados as vezes
+                    keywords: entry.MESHES || [],
                     final_decision: entry.final_decision
                 }
             };
