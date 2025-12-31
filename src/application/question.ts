@@ -1,149 +1,147 @@
 import '../config'
 import { Ollama } from "@langchain/ollama";
 import { OllamaEmbeddings } from "@langchain/ollama";
-import { HNSWLib } from "@langchain/community/vectorstores/hnswlib";
 import { PromptTemplate } from "@langchain/core/prompts";
+import {QdrantVectorStore} from "@langchain/qdrant";
+import {LogLoading} from "@/utils/log-loading";
 
-let loading = true;
-let stepText = 'Iniciando'
+export class Question {
+    private vectorStore: QdrantVectorStore;
 
-const question = async () => {
-    logWait();
+    private loader = new LogLoading()
 
-    const embeddings = new OllamaEmbeddings({
+    private embeddings = new OllamaEmbeddings({
         model: "nomic-embed-text",
         baseUrl: "http://localhost:11434",
     });
 
-    const vectorStore = await HNSWLib.load('data/vectors-db', embeddings);
-
-    const llm = new Ollama({
+    private llm = new Ollama({
         model: "llama3",
         temperature: 0,  // 0 = mais focado nos fatos, menos criativo
     });
 
-    // 3. A Pergunta (Simulada por enquanto)
-    // Tente fazer uma pergunta sobre aquele JSON de exemplo que vimos antes (Diabetes/Hyperglycemia)
-    // const pergunta = "Does admission hyperglycemia affect the success of fibrinolytic therapy?";
-    // const pergunta = "Does laparoscopic radical prostatectomy result in shorter hospital stays or better continence compared to the retropubic method?";
-    // const pergunta = "Tell me what you know about menopausal symptoms";
-    // const pergunta = "Is normal to reach menopausal about 30 years old?";
-    // const pergunta = "What is the best treatment when a woman stops menstruating?";
-    // const pergunta = "How food can be helpful for health?";
-    const pergunta = "Whats the best car for someone buy first?";
+    async execute() {
+        this.loader.show();
 
-    // console.log(`\nPergunta: "${pergunta}"\nBuscando contexto...`);
-    stepText = 'Buscando contexto';
+        const originalQuestion = this.getQuestion();
 
-    // 4. Busca por Similaridade (Retrieval)
-    // Vamos pegar os 3 documentos mais relevantes
-    // const results = await vectorStore.similaritySearch(pergunta, 3);
-    const rewritePrompt = `
-        Reescreva a pergunta em 3 variações para busca em base vetorial.
-        Não responda a pergunta. Só gere as 3 queries.
+        if (!this.vectorStore) {
+            await this.init();
+        }
+
+        this.loader.stepText = 'Improving question...'
+        const refactoredQuestions = await this.rewriteQuestion(originalQuestion);
+        this.loader.stepText = 'Searching contexts...'
+        const context = await this.search(refactoredQuestions);
+
+        const prompt = await this.formatPrompt(
+            context,
+            originalQuestion,
+        )
+
+        this.loader.stepText = 'Asking to AI...'
         
-        Pergunta: ${pergunta}
-        
-        Saída (uma por linha):
-    `;
-
-    stepText = 'Reescrevendo a pergunta';
-    const rewrites = await llm.invoke(rewritePrompt);
-
-    // console.log('\nrewrites'.red.bold)
-    // console.log(rewrites)
-
-    const queries = rewrites.split("\n").map(s => s.trim()).filter(Boolean).slice(0,3);
-
-    let results: any[] = [];
-    for (const q of queries) {
-        results.push(...await vectorStore.similaritySearch(q, 4));
+        await this.answer(prompt);
     }
 
-    if (results.length === 0) {
-        console.log("Nenhuma informação relevante encontrada no banco.".red.bold);
-        return;
+    private async init() {
+        this.vectorStore = await QdrantVectorStore.fromExistingCollection(this.embeddings, {
+            url: "http://localhost:6333",
+            collectionName: "meus_documentos_medicos",
+        });
     }
 
-    // Mostra o que ele achou (para você depurar)
-    // console.log(`\n${results.length} trechos relevantes.`.yellow.bold);
-    stepText = `${results.length} trechos relevantes encontrados.`
-    // results.forEach((doc, i) => {
-    //     console.log(`   [${i+1}] ID: ${doc.metadata.source}`);
-    // });
+    private getQuestion() {
+        // --- LÓGICA DE RECEBER PARÂMETROS ---
+        const args = process.argv.slice(2); // Pega todos os argumentos após o nome do script
 
-    // console.log('\n')
-    // logWait();
-    // Concatenar os textos encontrados em uma única string
-    const contextText = results.map(doc => doc.pageContent).join("\n\n---\n\n");
+        // Verificamos se o usuário passou a pergunta
+        if (args.length === 0) {
+            console.error("ERRO: Você precisa passar a pergunta como argumento.");
+            console.error("Exemplo: npm run q -- \"Qual o tratamento para XYZ?\"");
+            process.exit(1); // Sai do programa com código de erro
+        }
 
-    const promptTemplate = PromptTemplate.fromTemplate(`
-        Você é um assistente de revisão de literatura médica. Use SOMENTE o contexto.
-        
-        Regras:
-        - Se o contexto não contiver uma resposta direta, diga: "Não encontrei evidência suficiente neste conjunto de dados." e o motivo pelo qual nao encontrou o contexto.
-        - NÃO prescreva tratamento. Apenas resuma o que os trechos dizem.
-        - Cite trechos pelo número (Trecho 1, Trecho 2...).
-        
-        CONTEXTO:
-        {context}
-        
-        PERGUNTA:
-        {question}
-        
-        RESPOSTA (com citações):
-    `);
+        const question = args.join(' '); // Junta todos os argumentos caso a pergunta tenha espaços
 
-    // logWait();
-
-    stepText = `Gerando resposta`
-    // 7. Geração da Resposta (Chain simples)
-    const formattedPrompt = await promptTemplate.format({
-        context: contextText,
-        question: pergunta
-    });
-
-    // console.log('\n la pergunta.....'.yellow.bold);
-    // console.log(contextText);
-    // console.log(formattedPrompt);
-
-    // console.log("\nGerando resposta com Llama3...");
-    const stream = await llm.stream(formattedPrompt);
-
-    loading = false;
-
-    // Imprime a resposta conforme ela chega (efeito digitação)
-    console.log("\nResposta:".green.bold);
-    for await (const chunk of stream) {
-        process.stdout.write(chunk);
+        return question
     }
-};
 
-let i = 0;
-const frames = [
-    '⠋',
-    '⠙',
-    '⠹',
-    '⠸',
-    '⠼',
-    '⠴',
-    '⠦',
-    '⠧',
-    '⠇',
-    '⠏',
-];
+    private async rewriteQuestion(originalQuestion: string) {
+        const rewritePrompt = `
+            Reescreva a pergunta em 3 variações para busca em base vetorial.
+            Não responda a pergunta. Só gere as 3 queries.
+            
+            Pergunta: ${originalQuestion}
+            
+            Saída (uma por linha):
+        `;
 
-function logWait() {
-    process.stdout.clearLine(0);
-    process.stdout.cursorTo(0);
-    if (loading) {
-        // process.stdout.write('Pensando ' + frames[i++ % frames.length]);
-        // process.stdout.write('\r' + frames[i++ % frames.length] + ' Processando...');
-        process.stdout.write('\r' + frames[i++ % frames.length] + ' ' + stepText);
-        setTimeout(() => {
-            logWait();
-        }, 100)
+        const rewrites = await this.llm.invoke(rewritePrompt);
+
+        const queries = rewrites.split("\n").map(s => s.trim()).filter(Boolean).slice(0,3);
+
+        return queries;
+    }
+
+    private async search(refactoredQuestions: string[]) {
+        let results: any[] = [];
+        for (const q of refactoredQuestions) {
+            results.push(...await this.vectorStore.similaritySearch(q, 4));
+        }
+
+        if (results.length === 0) {
+            console.log("Nenhuma informação relevante encontrada no banco.".red.bold);
+            return;
+        }
+
+        // Concatenar os textos encontrados em uma única string
+        const context = results.map(doc => doc.pageContent).join("\n\n---\n\n");
+
+        return context
+    }
+
+    private async formatPrompt(
+        context: string,
+        question: string,
+    ) {
+        const promptTemplate = PromptTemplate.fromTemplate(`
+            Você é um assistente de revisão de literatura médica. Use SOMENTE o contexto.
+            
+            Regras:
+            - Se o contexto não contiver uma resposta direta, diga: "Não encontrei evidência suficiente neste conjunto de dados." e o motivo pelo qual nao encontrou o contexto.
+            - NÃO prescreva tratamento. Apenas resuma o que os trechos dizem.
+            - Cite trechos pelo número (Trecho 1, Trecho 2...).
+            
+            CONTEXTO:
+            {context}
+            
+            PERGUNTA:
+            {question}
+            
+            RESPOSTA (com citações):
+        `);
+
+        const formattedPrompt = await promptTemplate.format({
+            context,
+            question
+        });
+
+        return formattedPrompt;
+    }
+
+    private async answer(formattedPrompt: string) {
+        const stream = await this.llm.stream(formattedPrompt);
+
+        this.loader.end();
+
+        console.log("\nResposta:".green.bold);
+        for await (const chunk of stream) {
+            process.stdout.write(chunk);
+        }
     }
 }
 
-question().catch(console.error);
+new Question()
+    .execute()
+    .catch(console.error);
