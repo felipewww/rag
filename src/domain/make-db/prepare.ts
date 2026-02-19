@@ -67,7 +67,7 @@ export const prepare = () => {
 
             documentos.push(doc);
         }
-        
+
         console.log(`\nSucesso! Processados ${documentos.length} documentos.`);
         console.log('-'.repeat(40));
         console.log('Exemplo do primeiro item formatado:');

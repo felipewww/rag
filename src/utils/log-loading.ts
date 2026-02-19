@@ -5,7 +5,6 @@ export class LogLoading {
     stepText = 'Initializing...';
 
     show() {
-        // let i = 0;
         const frames = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏',];
 
         process.stdout.clearLine(0);
